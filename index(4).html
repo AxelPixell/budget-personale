@@ -1,0 +1,194 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Libro di cassa</title>
+<style>
+:root{--bg:#edf3ef;--carta:#fff;--ink:#14261f;--verde:#1f6b52;--rosso:#a8362c;--riga:#c5d6cc;color-scheme:light}
+@media(prefers-color-scheme:dark){:root{--bg:#101c17;--carta:#172720;--ink:#e6f0ea;--verde:#6cc3a2;--rosso:#ef8a7e;--riga:#2f473c;color-scheme:dark}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 system-ui,sans-serif}
+main{max-width:720px;margin:auto;padding:16px}
+h1,h2{font-family:Georgia,serif;margin:.4em 0}
+input,select,button{font:inherit;color:inherit;background:var(--carta);border:1px solid var(--riga);border-radius:4px;padding:9px}
+button{cursor:pointer}
+.ok{background:var(--verde);color:var(--carta);border-color:var(--verde)}
+.no{color:var(--rosso)}
+.barra{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:8px 0}
+.barra>.cresci{flex:1;min-width:130px}
+section{background:var(--carta);border-top:3px double var(--verde);padding:12px;margin:14px 0}
+label.cat{display:inline-block;margin:0 12px 8px 0}
+table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
+td{border-bottom:1px solid var(--riga);padding:7px 4px;overflow-wrap:anywhere}
+td.n{text-align:right;white-space:nowrap}
+tr.tot td{font-weight:700;border-bottom:3px double var(--ink)}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<main>
+<h1>Libro di cassa</h1>
+<div id="fuori"><p>Accedi per vedere il tuo budget.</p><button class="ok" id="entra">Accedi con Google</button></div>
+
+<div id="dentro" hidden>
+  <div class="barra">
+    <input type="month" id="mese" class="cresci" aria-label="Mese">
+    <button id="tabSpese">Spese</button><button id="tabRiep">Riepilogo</button><button id="esci">Esci</button>
+  </div>
+
+  <div id="vSpese">
+    <section>
+      <form id="form">
+        <div class="barra">
+          <select id="tipo" aria-label="Tipo"><option value="spesa">Spesa</option><option value="entrata">Entrata</option><option value="risparmio">Risparmio</option></select>
+          <input id="giorno" type="number" min="1" max="31" placeholder="Giorno" required>
+          <input id="importo" type="number" min="0.01" step="0.01" placeholder="Importo €" class="cresci" required>
+        </div>
+        <div class="barra"><input id="nota" class="cresci" placeholder="Descrizione"></div>
+        <div id="cats"></div>
+        <div class="barra"><button class="ok">Aggiungi</button><button type="button" id="nuovaCat">Nuova categoria</button></div>
+      </form>
+    </section>
+    <section><h2>Movimenti del mese</h2><table id="lista"></table></section>
+  </div>
+
+  <div id="vRiep" hidden>
+    <section><h2>Totali per categoria</h2><table id="totali"></table></section>
+    <section><h2>Cassa e risparmi</h2><table id="saldi"></table>
+      <div class="barra"><button id="iniziale">Imposta fondo cassa iniziale</button></div></section>
+    <div class="barra"><button class="ok" id="pdf">Esporta PDF del mese</button><button class="no" id="elimina">Elimina il mese</button></div>
+  </div>
+</div>
+</main>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js"></script>
+<script type="module">
+import {initializeApp} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
+import {getAuth,GoogleAuthProvider,signInWithPopup,signOut,onAuthStateChanged} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
+import {getFirestore,doc,collection,setDoc,deleteDoc,onSnapshot,arrayUnion,arrayRemove} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+
+// INCOLLA QUI la configurazione del tuo progetto Firebase
+const firebaseConfig={apiKey:"...",authDomain:"...",projectId:"...",appId:"..."};
+
+const app=initializeApp(firebaseConfig),auth=getAuth(app),db=getFirestore(app);
+const $=id=>document.getElementById(id);
+const BASE=["Casa","Alimentari","Bollette","Trasporti","Salute","Svago","Altro"];
+let uid,mesi={},conf={},stop=[];
+const oggi=new Date();
+$("mese").value=`${oggi.getFullYear()}-${String(oggi.getMonth()+1).padStart(2,"0")}`;
+$("giorno").value=oggi.getDate();
+
+const euro=c=>(c/100).toLocaleString("it-IT",{minimumFractionDigits:2})+" €";
+const movimenti=()=>[...(mesi[$("mese").value]||[])].sort((a,b)=>a.giorno-b.giorno);
+const somma=(l,t)=>l.filter(x=>x.tipo===t).reduce((s,x)=>s+x.cent,0);
+const prova=p=>p.catch(e=>alert("Operazione non riuscita: "+e.message));
+
+function calcola(){
+  const m=$("mese").value,l=movimenti();
+  const prima=Object.keys(mesi).filter(k=>k<m).flatMap(k=>mesi[k]);
+  const tutti=[...prima,...l];
+  const perCat={};
+  l.filter(x=>x.tipo==="spesa").forEach(x=>perCat[x.cat]=(perCat[x.cat]||0)+x.cent);
+  const totali=[...Object.entries(perCat),["Totale spese",somma(l,"spesa")]];
+  const saldi=[
+    ["Entrate del mese",somma(l,"entrata")],
+    ["Risparmi fino al mese prima",somma(prima,"risparmio")],
+    ["Risparmi del mese",somma(l,"risparmio")],
+    ["Risparmi totali",somma(tutti,"risparmio")],
+    ["Fondo cassa",(conf.iniziale||0)+somma(tutti,"entrata")-somma(tutti,"spesa")-somma(tutti,"risparmio")]
+  ];
+  return {l,totali,saldi};
+}
+
+function riga(tab,celle,classe){
+  const tr=tab.insertRow();tr.className=classe||"";
+  celle.forEach((c,i)=>{const td=tr.insertCell();td.textContent=c;if(i===celle.length-1)td.className="n";});
+  return tr;
+}
+
+function disegna(){
+  const {l,totali,saldi}=calcola();
+  ["lista","totali","saldi"].forEach(id=>$(id).innerHTML="");
+  l.forEach(x=>{
+    const tr=riga($("lista"),[x.giorno,x.nota||x.cat,x.tipo==="spesa"?x.cat:x.tipo,euro(x.cent)]);
+    const b=document.createElement("button");b.textContent="✕";b.className="no";b.ariaLabel="Elimina movimento";
+    b.onclick=()=>confirm("Eliminare questo movimento?")&&prova(setDoc(rifMese(),{voci:arrayRemove(x)},{merge:true}));
+    tr.insertCell().append(b);
+  });
+  if(!l.length)riga($("lista"),["Nessun movimento: aggiungi il primo qui sopra."]);
+  totali.forEach((r,i)=>riga($("totali"),[r[0],euro(r[1])],i===totali.length-1?"tot":""));
+  saldi.forEach((r,i)=>riga($("saldi"),[r[0],euro(r[1])],i>2?"tot":""));
+}
+
+function disegnaCat(){
+  $("cats").innerHTML="";
+  (conf.categorie||BASE).forEach((c,i)=>{
+    const lab=document.createElement("label");lab.className="cat";
+    const r=document.createElement("input");r.type="radio";r.name="cat";r.value=c;r.checked=i===0;
+    lab.append(r," "+c);$("cats").append(lab);
+  });
+}
+
+const rifUtente=()=>doc(db,"utenti",uid);
+const rifMese=()=>doc(db,"utenti",uid,"mesi",$("mese").value);
+
+onAuthStateChanged(auth,u=>{
+  stop.forEach(f=>f());stop=[];mesi={};conf={};
+  $("fuori").hidden=!!u;$("dentro").hidden=!u;
+  if(!u)return;
+  uid=u.uid;
+  const errore=e=>alert("Lettura non riuscita: "+e.message);
+  stop=[
+    onSnapshot(rifUtente(),s=>{conf=s.data()||{};disegnaCat();disegna();},errore),
+    onSnapshot(collection(db,"utenti",uid,"mesi"),s=>{mesi={};s.forEach(d=>mesi[d.id]=d.data().voci||[]);disegna();},errore)
+  ];
+});
+
+$("entra").onclick=()=>prova(signInWithPopup(auth,new GoogleAuthProvider()));
+$("esci").onclick=()=>signOut(auth);
+$("mese").onchange=disegna;
+$("tipo").onchange=()=>$("cats").hidden=$("tipo").value!=="spesa";
+const vista=r=>{$("vRiep").hidden=!r;$("vSpese").hidden=r;};
+$("tabSpese").onclick=()=>vista(false);
+$("tabRiep").onclick=()=>vista(true);
+
+$("form").onsubmit=e=>{
+  e.preventDefault();
+  if(!$("mese").value)return alert("Scegli un mese.");
+  const tipo=$("tipo").value;
+  const voce={id:crypto.randomUUID(),tipo,giorno:+$("giorno").value,cent:Math.round($("importo").value*100),nota:$("nota").value.trim(),
+    cat:tipo==="spesa"?document.querySelector("[name=cat]:checked").value:""};
+  prova(setDoc(rifMese(),{voci:arrayUnion(voce)},{merge:true}));
+  $("importo").value=$("nota").value="";
+};
+
+$("nuovaCat").onclick=()=>{
+  const n=prompt("Nome della nuova categoria")?.trim();
+  if(n)prova(setDoc(rifUtente(),{categorie:[...new Set([...(conf.categorie||BASE),n])]},{merge:true}));
+};
+$("iniziale").onclick=()=>{
+  const v=prompt("Fondo cassa iniziale in euro",(conf.iniziale||0)/100);
+  const n=Number(v?.replace(",","."));
+  if(v!==null&&Number.isFinite(n))prova(setDoc(rifUtente(),{iniziale:Math.round(n*100)},{merge:true}));
+};
+$("elimina").onclick=()=>{
+  if(confirm(`Eliminare per sempre tutti i dati di ${$("mese").value}? Cambieranno anche cassa e risparmi dei mesi successivi.`))
+    prova(deleteDoc(rifMese()));
+};
+
+$("pdf").onclick=()=>{
+  const {l,totali,saldi}=calcola(),m=$("mese").value;
+  const pdf=new window.jspdf.jsPDF();
+  const eur=c=>euro(c).replace("€","EUR");
+  pdf.text("Budget "+m,14,16);
+  const tabella=(head,body)=>pdf.autoTable({head:[head],body,startY:pdf.lastAutoTable?pdf.lastAutoTable.finalY+8:22,headStyles:{fillColor:[31,107,82]}});
+  tabella(["Giorno","Descrizione","Tipo / categoria","Importo"],l.map(x=>[x.giorno,x.nota,x.cat||x.tipo,eur(x.cent)]));
+  tabella(["Categoria","Totale"],totali.map(r=>[r[0],eur(r[1])]));
+  tabella(["Cassa e risparmi","Importo"],saldi.map(r=>[r[0],eur(r[1])]));
+  pdf.save(`budget-${m}.pdf`);
+};
+</script>
+</body>
+</html>
