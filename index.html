@@ -79,8 +79,15 @@ import {initializeApp} from "https://www.gstatic.com/firebasejs/10.12.2/firebase
 import {getAuth,GoogleAuthProvider,signInWithPopup,signOut,onAuthStateChanged} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
 import {getFirestore,doc,collection,setDoc,deleteDoc,onSnapshot,arrayUnion,arrayRemove} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
-// INCOLLA QUI la configurazione del tuo progetto Firebase
-const firebaseConfig={apiKey:"...",authDomain:"...",projectId:"...",appId:"..."};
+// Your web app's Firebase configuration
+const firebaseConfig = {
+  apiKey: "AIzaSyBBmQ-yKksb-2gFmeAMPvjYw57n7qyaduQ",
+  authDomain: "budget-personale-fd23e.firebaseapp.com",
+  projectId: "budget-personale-fd23e",
+  storageBucket: "budget-personale-fd23e.firebasestorage.app",
+  messagingSenderId: "102325401964",
+  appId: "1:102325401964:web:9f81395d39efe6a1475b49"
+};
 
 const app=initializeApp(firebaseConfig),auth=getAuth(app),db=getFirestore(app);
 const $=id=>document.getElementById(id);
